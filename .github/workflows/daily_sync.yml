@@ -2,7 +2,7 @@ name: 每日同步 · 股债风险平价接口
 
 on:
   schedule:
-    - cron: '0 22 * * *'
+    - cron: '0 22 * * *'   # UTC 22:00 = 北京时间次日 06:00
   workflow_dispatch:
     inputs:
       force:
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
@@ -38,11 +38,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
 
-      - name: 回归测试
+      - name: 增量更新中证指数行情
+        id: update
+        run: |
+          set -o pipefail
+          python scripts/update_data.py --date "$(TZ=Asia/Shanghai date +%F)" \
+            --out data/_update_result.json | tee /tmp/update.log
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+
+      - name: 回归测试（固定区间锁定基准）
         run: python -m pytest tests -q
 
-      - name: 重建接口
-        run: python scripts/feed.py
+      - name: 重建同源接口（幂等）
+        id: feed
+        run: |
+          python scripts/feed.py | tee /tmp/feed.log
+          git status --porcelain data/ | sed 's/^/changed: /'
 
       - name: 提交接口变更
         id: commit
@@ -53,8 +64,9 @@ jobs:
           git add data/
           if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "无数据变更，跳过提交"
           else
-            git commit -m "chore(data): 每日重建 股债风险平价接口 $(date -u +%Y-%m-%dT%H:%MZ)"
+            git commit -m "chore(data): 每日同步 股债风险平价接口 $(TZ=Asia/Shanghai date +%F)"
             git push
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi

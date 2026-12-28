@@ -30,10 +30,22 @@ BASELINE = {
 }
 
 
+CUTOFF = "2026-12-25"
+
+
 class TestBaseline(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.out, cls.m = S.run_all(RAW)
+        # 固定区间口径：锁定研究报告基准，避免每日新增行情导致回归失败
+        raw = {
+            S.STOCKS: S.load_index(os.path.join(RAW, "H20269.csv")),
+            S.BONDS: S.load_index(os.path.join(RAW, "H11001.csv")),
+        }
+        cut = pd.Timestamp(CUTOFF)
+        raw = {k: v.loc[:cut] for k, v in raw.items()}
+        df, ret = S.build_frame(raw)
+        cls.out = S.backtest(df, ret)
+        cls.m = S.perf(cls.out["equity"])
 
     def test_metrics_match_research(self):
         for k, v in BASELINE.items():
